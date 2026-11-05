@@ -7,13 +7,40 @@ import multiprocessing
 from multiprocessing import Queue
 import time
 
+# 强制 UTF-8 输出，避免 Windows GBK 控制台 emoji 编码崩溃
+if sys.platform == 'win32':
+    try:
+        sys.stdout.reconfigure(encoding='utf-8')
+        sys.stderr.reconfigure(encoding='utf-8')
+        sys.stdin.reconfigure(encoding='utf-8')
+    except Exception:
+        pass
+
 # ================= 配置区域 =================
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+# 兼容 PyInstaller 打包后的 exe 运行时路径
+if getattr(sys, 'frozen', False):
+    SCRIPT_DIR = os.path.dirname(sys.executable)
+else:
+    SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+
 INPUT_DIR = os.path.join(SCRIPT_DIR, "input_videos")
 OUTPUT_DIR = os.path.join(SCRIPT_DIR, "output_videos")
 END_IMAGE = "end.png"
 SEARCH_TIME = 20
 # ===========================================
+
+def get_ffmpeg_path():
+    """优先使用同目录下的 ffmpeg.exe，找不到再从系统 PATH 查找"""
+    # 1. 先找同目录下的 ffmpeg.exe
+    local_ffmpeg = os.path.join(SCRIPT_DIR, "ffmpeg.exe")
+    if os.path.exists(local_ffmpeg):
+        return local_ffmpeg
+    # 2. 再找同目录下的 bin/ffmpeg.exe
+    local_ffmpeg_bin = os.path.join(SCRIPT_DIR, "bin", "ffmpeg.exe")
+    if os.path.exists(local_ffmpeg_bin):
+        return local_ffmpeg_bin
+    # 3. 最后退回系统 PATH
+    return "ffmpeg"
 
 def move_cursor_to_top():
     """将光标移动到控制台最顶部，准备原地刷新"""
@@ -121,15 +148,16 @@ def find_timestamp_in_video(video_path, end_image_path, search_duration=5):
     return target
 
 def convert_and_cut_ffmpeg(in_path, out_path, cut_time, use_gpu):
+    ffmpeg_exe = get_ffmpeg_path()
     if use_gpu:
         cmd = [
-            'ffmpeg', '-hwaccel', 'cuda', '-i', in_path, '-to', str(cut_time),
+            ffmpeg_exe, '-hwaccel', 'cuda', '-i', in_path, '-to', str(cut_time),
             '-c:v', 'h264_nvenc', '-preset', 'p5', '-cq', '21', '-rc', 'vbr',
             '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', '-y', out_path
         ]
     else:
         cmd = [
-            'ffmpeg', '-i', in_path, '-to', str(cut_time),
+            ffmpeg_exe, '-i', in_path, '-to', str(cut_time),
             '-c:v', 'libx264', '-preset', 'veryfast', '-crf', 23,
             '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', '-y', out_path
         ]
@@ -342,11 +370,12 @@ def batch_process(input_dir, output_dir, end_image_path, search_duration, mode):
 def main():
     """主程序入口"""
     try:
-        # 检查 FFmpeg
+        # 检查 FFmpeg（优先使用同目录下的）
+        ffmpeg_exe = get_ffmpeg_path()
         try:
-            subprocess.run(['ffmpeg', '-version'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            subprocess.run([ffmpeg_exe, '-version'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except FileNotFoundError:
-            print("❌ 未找到 FFmpeg，请确保已添加到环境变量")
+            print("❌ 未找到 FFmpeg！请将 ffmpeg.exe 放到程序同目录下，或确保系统已安装 FFmpeg")
             input("\n程序出现错误，按回车键退出...")
             sys.exit(1)
 
